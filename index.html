@@ -167,6 +167,16 @@ function deliver(){
  }
  return true;
 }
+const inflight=new Set();
+async function askNpc(who,key,group){
+ if(!db||!user)return null;
+ try{
+  const arr=group?(state.chats[key]||[]):(state.messages[key]||[]);
+  const {data,error}=await db.functions.invoke('npc-chat',{body:{npc:who,group,room:group?key:undefined,status:status(who),when:WD[new Date(state.now).getUTCDay()]+' '+hm(state.now),player:state.player,history:arr.slice(-14).map(m=>({who:m.who,text:m.text}))}});
+  const t=typeof data?.text==='string'?data.text.trim():'';
+  return error||!t?null:t;
+ }catch{return null}
+}
 function send(){
  let text=$('#say').value.trim();if(!text)return;
  let group=chatKey.startsWith('group:'),key=group?chatKey.slice(6):chatKey;
@@ -176,14 +186,17 @@ function send(){
  log(state.player.name+' пишет '+(group?'в беседу «'+key+'»':'в личном диалоге с: '+pname(key))+'.');
  // Временное поведение NPC; позже его заменит модель через защищённый сервер.
  // Пока один ответ в чате ожидается, новые сообщения не создают ещё один.
- if(!state.pending.some(r=>r.key===key&&r.group===group)){
+ const rk=(group?'g:':'p:')+key;
+ if(!state.pending.some(r=>r.key===key&&r.group===group)&&!inflight.has(rk)){
   let who=key;
   if(group){
    const members=key==='не спим'?['vika','sonya','dasha']:key==='ну чё сегодня'?['kirill','lesha','dasha','egor']:Object.keys(state.people);
    const online=members.filter(k=>status(k)==='в сети');
    who=pick(online.length?online:members);
   }
-  state.pending.push({who,key,group,text:pick(group?groupLines:lines[who]),at:replyTime(who)});
+  const at=replyTime(who),fallback=pick(group?groupLines:lines[who]);
+  inflight.add(rk);
+  askNpc(who,key,group).then(t=>{inflight.delete(rk);state.pending.push({who,key,group,text:t||fallback,at});save()});
  }
  save();render();
 }

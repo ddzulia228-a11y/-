@@ -145,7 +145,7 @@ function renderVk(){
 function renderChat(){
  let isGroup=chatKey.startsWith('group:'),key=isGroup?chatKey.slice(6):chatKey;
  let arr=isGroup?(state.chats[key]||[]):(state.messages[key]||[]);
- screen.innerHTML=`<div class="muted">${isGroup?'Беседа · '+esc(key):'Личный диалог · '+esc(pname(key))+' · '+status(key)}</div><div id="messages">${arr.map(m=>`<div class="bubble ${m.who==='you'?'mine':''}"><b>${esc(m.who==='you'?state.player.name:pname(m.who))}</b><br>${esc(m.text)}<div class="muted">${esc(when(m))}</div></div>`).join('')}</div><textarea id="say" placeholder="Написать сообщение..."></textarea><button id="send">Отправить</button><button class="alt" id="backchats">К диалогам</button>`;
+ screen.innerHTML=`<div class="muted">${isGroup?'Беседа · '+esc(key):'Личный диалог · '+esc(pname(key))+' · '+status(key)}</div><div class="muted" id="aistatus">${esc(aiText)}</div><div id="messages">${arr.map(m=>`<div class="bubble ${m.who==='you'?'mine':''}"><b>${esc(m.who==='you'?state.player.name:pname(m.who))}</b><br>${esc(m.text)}<div class="muted">${esc(when(m))}</div></div>`).join('')}</div><textarea id="say" placeholder="Написать сообщение..."></textarea><button id="send">Отправить</button><button class="alt" id="backchats">К диалогам</button>`;
 }
 const pick=a=>a[Math.floor(Math.random()*a.length)];
 const groupLines=['ахахах','чего','ну это уже интересно','кто-нибудь объяснит?','ладно, потом расскажу','го лучше завтра'];
@@ -168,14 +168,30 @@ function deliver(){
  return true;
 }
 const inflight=new Set();
+let aiText='ИИ ещё не пробовали (версия с диагностикой)';
+function setAi(t){aiText=t;const el=$('#aistatus');if(el)el.textContent=t}
+async function aiReason(error){
+ let st=0,code='';
+ try{if(error.context&&typeof error.context.json==='function'){st=error.context.status;const j=await error.context.json();code=j?.error||'';if(code==='model_error')code+=' '+(j.status||'')}}catch{}
+ if(!st&&/failed to send|fetch|network/i.test(String(error.message)))return 'ИИ выключен: нет связи с функцией (проверь, что она задеплоена под именем npc-chat)';
+ if(st===404)return 'ИИ выключен: функция npc-chat не найдена (не создана или назвала иначе)';
+ if(st===401||st===403)return 'ИИ выключен: сервер не принял вход, выйди из аккаунта и войди снова';
+ if(code==='not_configured')return 'ИИ выключен: в секретах Supabase нет GEMINI_API_KEY или GEMINI_MODEL';
+ if(code.startsWith('model_error'))return 'ИИ выключен: Gemini вернул ошибку ('+code.slice(12)+'). 404 — неверное название модели, 400/403 — неверный ключ, 429 — кончился лимит';
+ if(code==='empty_reply')return 'ИИ ответил пустотой, использована запасная фраза';
+ return 'ИИ выключен: ошибка '+(st||'')+' '+(code||String(error.message||error)).slice(0,120);
+}
 async function askNpc(who,key,group){
- if(!db||!user)return null;
+ if(!db){setAi('ИИ выключен: библиотека Supabase не загрузилась');return null}
+ if(!user){setAi('ИИ выключен: ты не вошла в аккаунт (раздел «Я»)');return null}
  try{
   const arr=group?(state.chats[key]||[]):(state.messages[key]||[]);
   const {data,error}=await db.functions.invoke('npc-chat',{body:{npc:who,group,room:group?key:undefined,status:status(who),when:WD[new Date(state.now).getUTCDay()]+' '+hm(state.now),player:state.player,history:arr.slice(-14).map(m=>({who:m.who,text:m.text}))}});
+  if(error){setAi(await aiReason(error));return null}
   const t=typeof data?.text==='string'?data.text.trim():'';
-  return error||!t?null:t;
- }catch{return null}
+  if(!t){setAi('ИИ выключен: функция вернула пустой ответ');return null}
+  setAi('ИИ работает');return t;
+ }catch(e){setAi(await aiReason(e));return null}
 }
 function send(){
  let text=$('#say').value.trim();if(!text)return;
@@ -235,7 +251,7 @@ function accountCard(){
  const body=!db?'<p class="small">Нет связи с сервером. Проверь интернет и обнови страницу.</p>'
  :user?`<p class="small">Ты вошёл(ла) как ${esc(user.email)}</p><button class="alt" id="syncnow">Синхронизировать</button> <button class="alt" id="logout">Выйти</button>`
  :'<label>Почта<input id="email" type="email" autocomplete="email"></label><label>Пароль (от 6 символов)<input id="password" type="password" autocomplete="current-password"></label><button id="login">Войти</button> <button class="alt" id="signup">Зарегистрироваться</button>';
- return `<div class="card"><b>Аккаунт</b>${body}<p class="muted" id="syncstatus">${esc(syncText)}</p></div>`;
+ return `<div class="card"><b>Аккаунт</b>${body}<p class="muted" id="syncstatus">${esc(syncText)}</p><p class="muted">${esc(aiText)}</p></div>`;
 }
 function problem(e){
  const m=String(e?.message||e);
